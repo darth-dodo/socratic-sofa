@@ -8,13 +8,19 @@ import os
 from anthropic import Anthropic
 
 from socratic_sofa.logging_config import get_logger
-from socratic_sofa.rate_limiter import rate_limited
+from socratic_sofa.rate_limiter import RateLimitException, rate_limited_no_retry
 
 # Module logger
 logger = get_logger(__name__)
 
+MODERATION_MODEL = os.environ.get("MODERATION_MODEL", "claude-haiku-4-5-20251001")
 
-@rate_limited(calls=10, period=60)
+
+@rate_limited_no_retry(calls=10, period=60)
+def _check_rate_limit() -> None:
+    """Raise RateLimitException when more than 10 moderation calls happen within 60s."""
+
+
 def is_topic_appropriate(topic: str) -> tuple[bool, str]:
     """
     Check if a topic is appropriate for philosophical dialogue using AI moderation.
@@ -34,6 +40,13 @@ def is_topic_appropriate(topic: str) -> tuple[bool, str]:
     if len(topic) > 500:
         logger.info("Topic rejected - too long", extra={"topic_length": len(topic)})
         return False, "Topic is too long. Please keep it concise (under 500 characters)."
+
+    # Reject instead of sleeping so a burst never blocks the request thread
+    try:
+        _check_rate_limit()
+    except RateLimitException:
+        logger.warning("Content moderation rate limit hit", extra={"topic_length": len(topic)})
+        return False, "Too many requests right now. Please try again shortly."
 
     # Use Claude to moderate the content
     try:
@@ -64,7 +77,7 @@ Respond with ONLY:
 Response:"""
 
         response = client.messages.create(
-            model="claude-3-5-haiku-20241022",  # Fast and cheap for moderation
+            model=MODERATION_MODEL,  # Fast and cheap for moderation
             max_tokens=100,
             messages=[{"role": "user", "content": moderation_prompt}],
         )
@@ -87,12 +100,12 @@ Response:"""
             return True, ""
 
     except Exception as e:
-        # If moderation fails, log the error but allow the topic (fail open for better UX)
+        # Fail closed: an outage must not switch moderation off
         logger.warning(
-            "Content moderation error - failing open",
+            "Content moderation error - failing closed",
             extra={"error": str(e), "topic_length": len(topic)},
         )
-        return True, ""
+        return False, "We couldn't check this topic right now. Please try again in a moment."
 
 
 def get_alternative_suggestions(rejected_topic: str = "") -> list[str]:

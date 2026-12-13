@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Content moderation used retired model `claude-3-5-haiku-20241022` (404); now `claude-haiku-4-5-20251001`, overridable via `MODERATION_MODEL`
+- Content moderation now fails closed: API errors reject the topic with a "try again" message instead of skipping moderation
+- Moderation rate limit (10 calls per 60s) now rejects with a "try again shortly" message instead of sleeping up to 60s
+- `.env.example` named a nonexistent model (`claude-sonnet-4.5-20250929`); now `claude-sonnet-4-5-20250929`
 - Potential API rate limiting issues by implementing proper rate control
 - Logging inconsistencies by standardizing on structured logging approach
 

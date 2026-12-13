@@ -152,3 +152,9 @@ def reset_env_vars(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("ANTHROPIC_API_KEY", original_api_key)
     else:
         monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def bypass_moderation_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the module-level moderation rate limit from leaking between tests."""
+    monkeypatch.setattr("socratic_sofa.content_filter._check_rate_limit", lambda: None)

@@ -80,7 +80,7 @@ def is_topic_appropriate(topic: str) -> tuple[bool, str]:
 
 **Features**:
 
-- **Rate Limited**: Decorated with `@rate_limited()` to prevent API abuse
+- **Rate Limited**: At most 10 moderation calls per 60s; extra calls are rejected with a "try again shortly" message instead of sleeping
 - **Structured Logging**: Context-aware logs for all moderation decisions
 - **Performance Tracking**: Automatic timing of API calls
 
@@ -100,7 +100,7 @@ if len(topic) > 500:
 try:
     client = Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
     response = client.messages.create(
-        model="claude-3-5-haiku-20241022",
+        model=MODERATION_MODEL,  # default claude-haiku-4-5-20251001
         max_tokens=100,
         messages=[{"role": "user", "content": moderation_prompt}]
     )
@@ -140,10 +140,10 @@ logger.info(
     }
 )
 
-# Rate limit backoff
+# Rate limit hit (topic rejected, no sleep)
 logger.warning(
-    "Rate limit reached, waiting before retry",
-    extra={"function": "is_topic_appropriate", "backoff_seconds": delay}
+    "Content moderation rate limit hit",
+    extra={"topic_length": len(topic)}
 )
 
 # API errors
@@ -339,7 +339,7 @@ Response:
 client = Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
 
 response = client.messages.create(
-    model="claude-3-5-haiku-20241022",  # Latest Haiku version
+    model=MODERATION_MODEL,             # env MODERATION_MODEL, default claude-haiku-4-5-20251001
     max_tokens=100,                     # Brief response only
     messages=[{"role": "user", "content": moderation_prompt}]
 )
@@ -353,34 +353,29 @@ response = client.messages.create(
 
 ## Error Handling
 
-### Fail-Open Philosophy
+### Fail-Closed Philosophy
 
-**Design Decision**: If moderation fails, allow the topic through
+**Design Decision**: If moderation fails, reject the topic with a friendly "try again" message
 
-**Rationale**:
-
-1. **User Experience**: Better than blocking all requests on errors
-2. **Availability**: System remains functional during API outages
-3. **False Negatives**: Prefer false negatives over false positives
-4. **Downstream Safety**: CrewAI agents are themselves constrained
+**Rationale**: Failing open meant an API outage (or a retired model ID) switched moderation off entirely.
 
 **Implementation**:
 
 ```python
 except Exception as e:
-    print(f"⚠️ Content moderation error: {e}")
-    return True, ""  # Fail open
+    logger.warning("Content moderation error - failing closed", extra={"error": str(e)})
+    return False, "We couldn't check this topic right now. Please try again in a moment."
 ```
 
 ### Error Scenarios
 
-| Error Type       | Behavior    | User Experience |
-| ---------------- | ----------- | --------------- |
-| API timeout      | Allow topic | Normal flow     |
-| Invalid API key  | Allow topic | Normal flow     |
-| Network error    | Allow topic | Normal flow     |
-| Invalid response | Allow topic | Normal flow     |
-| Rate limit       | Allow topic | Normal flow     |
+| Error Type       | Behavior    | User Experience         |
+| ---------------- | ----------- | ----------------------- |
+| API timeout      | Reject      | "Try again" msg         |
+| Invalid API key  | Reject      | "Try again" msg         |
+| Network error    | Reject      | "Try again" msg         |
+| Invalid response | Allow topic | Normal flow             |
+| Rate limit       | Reject      | "Try again shortly" msg |
 
 **Logging**: Errors are printed to console but don't block execution
 
@@ -705,4 +700,4 @@ def time_sensitive_function():
 
 ## Conclusion
 
-The content moderation system balances safety with openness, using AI to enable genuine philosophical inquiry while preventing harmful content. The fail-open design prioritizes user experience and system availability, while the permissive criteria ensure controversial but legitimate philosophical questions are not censored.
+The content moderation system balances safety with openness, using AI to enable genuine philosophical inquiry while preventing harmful content. The fail-closed design keeps moderation on during API errors, while the permissive criteria ensure controversial but legitimate philosophical questions are not censored.

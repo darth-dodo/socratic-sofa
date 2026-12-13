@@ -119,8 +119,8 @@ class TestIsTopicAppropriate:
         assert is_appropriate is True
         assert reason == ""
 
-    def test_api_exception_returns_true_fail_open(self, mocker, caplog):
-        """Test that API exception returns (True, '') to fail open."""
+    def test_api_exception_fails_closed(self, mocker, caplog):
+        """Test that an API exception rejects the topic (fail closed)."""
         import logging
 
         # Mock Anthropic to raise an exception
@@ -130,8 +130,8 @@ class TestIsTopicAppropriate:
         with caplog.at_level(logging.WARNING, logger="socratic_sofa"):
             is_appropriate, reason = is_topic_appropriate("some topic")
 
-        assert is_appropriate is True
-        assert reason == ""
+        assert is_appropriate is False
+        assert "try again" in reason
 
         # Check that warning was logged (check message or formatted text)
         log_text = caplog.text
@@ -139,8 +139,8 @@ class TestIsTopicAppropriate:
             "Content moderation error" in record.message for record in caplog.records
         )
 
-    def test_api_network_error_returns_true(self, mocker, caplog):
-        """Test that network errors fail open gracefully."""
+    def test_api_network_error_fails_closed(self, mocker, caplog):
+        """Test that network errors reject the topic (fail closed)."""
         import logging
 
         mocker.patch(
@@ -152,8 +152,8 @@ class TestIsTopicAppropriate:
         with caplog.at_level(logging.WARNING, logger="socratic_sofa"):
             is_appropriate, reason = is_topic_appropriate("test topic")
 
-        assert is_appropriate is True
-        assert reason == ""
+        assert is_appropriate is False
+        assert "try again" in reason
 
         # Check that warning was logged (check message or formatted text)
         log_text = caplog.text
@@ -174,11 +174,27 @@ class TestIsTopicAppropriate:
         assert call_args is not None
 
         kwargs = call_args[1]
-        assert kwargs["model"] == "claude-3-5-haiku-20241022"
+        assert kwargs["model"] == "claude-haiku-4-5-20251001"
         assert kwargs["max_tokens"] == 100
         assert len(kwargs["messages"]) == 1
         assert kwargs["messages"][0]["role"] == "user"
         assert topic in kwargs["messages"][0]["content"]
+
+    def test_rate_limit_rejects_without_calling_api(self, mock_anthropic, mocker):
+        """Test that hitting the rate limit rejects the topic instead of sleeping."""
+        from socratic_sofa.rate_limiter import RateLimitException
+
+        mock_client, _ = mock_anthropic
+        mocker.patch(
+            "socratic_sofa.content_filter._check_rate_limit",
+            side_effect=RateLimitException("too many calls", 30),
+        )
+
+        is_appropriate, reason = is_topic_appropriate("What is justice?")
+
+        assert is_appropriate is False
+        assert "Too many requests" in reason
+        mock_client.messages.create.assert_not_called()
 
     def test_moderation_prompt_includes_topic(self, mock_anthropic):
         """Test that the moderation prompt includes the topic being evaluated."""
